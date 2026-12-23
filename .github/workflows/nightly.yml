@@ -1,0 +1,80 @@
+# Builds on the three cloud warehouses. Each target runs only when its repository variable
+# (SNOWFLAKE_ENABLED, DATABRICKS_ENABLED or FABRIC_ENABLED) is `true`, because the
+# accounts are trials and a missing secret should not turn the badge red.
+name: nightly-warehouses
+
+on:
+  schedule:
+    - cron: "30 20 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly
+
+env:
+  DBT_SEND_ANONYMOUS_USAGE_STATS: "false"
+
+# Naming the shell turns on pipefail. Without it, a failed build piped to tee looks green.
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {target: snowflake, engine: v2, enabled: "${{ vars.SNOWFLAKE_ENABLED }}"}
+          - {target: databricks, engine: v2, enabled: "${{ vars.DATABRICKS_ENABLED }}"}
+          - {target: fabric, engine: v1-fabric, enabled: "${{ vars.FABRIC_ENABLED }}"}
+    name: ${{ matrix.target }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment: ${{ matrix.target }}
+    env:
+      SNOWFLAKE_ACCOUNT: ${{ secrets.SNOWFLAKE_ACCOUNT }}
+      SNOWFLAKE_USER: ${{ secrets.SNOWFLAKE_USER }}
+      DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
+      DATABRICKS_HTTP_PATH: ${{ secrets.DATABRICKS_HTTP_PATH }}
+      DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
+      FABRIC_HOST: ${{ secrets.FABRIC_HOST }}
+      FABRIC_TENANT_ID: ${{ secrets.FABRIC_TENANT_ID }}
+      FABRIC_CLIENT_ID: ${{ secrets.FABRIC_CLIENT_ID }}
+      FABRIC_CLIENT_SECRET: ${{ secrets.FABRIC_CLIENT_SECRET }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        if: matrix.enabled == 'true'
+      - uses: astral-sh/setup-uv@v10.4.2
+        if: matrix.enabled == 'true'
+      - name: Install both engines and generate raw data
+        if: matrix.enabled == 'true'
+        run: |
+          uv sync --locked --project envs/v2
+          uv sync --locked --project envs/${{ matrix.engine }}
+          uv run --no-sync --project envs/v2 python -m generator.shop init
+          uv run --no-sync --project envs/v2 python -m generator.shop export
+      - name: Build on DuckDB for the reference totals
+        if: matrix.enabled == 'true'
+        run: uv run --no-sync --project envs/v2 python scripts/build.py --target duckdb | tee duckdb.log
+      - name: Build on ${{ matrix.target }}
+        if: matrix.enabled == 'true'
+        env:
+          SNOWFLAKE_PRIVATE_KEY: ${{ secrets.SNOWFLAKE_PRIVATE_KEY }}
+        run: |
+          if [ "${{ matrix.target }}" = snowflake ]; then
+            export SNOWFLAKE_PRIVATE_KEY_PATH="$RUNNER_TEMP/key.p8"
+            (umask 077 && printf '%s\n' "$SNOWFLAKE_PRIVATE_KEY" > "$SNOWFLAKE_PRIVATE_KEY_PATH")
+          fi
+          uv run --no-sync --project envs/v2 python scripts/build.py --target ${{ matrix.target }} --load-raw | tee target.log
+      - name: Totals must equal DuckDB
+        if: matrix.enabled == 'true'
+        run: |
+          expected=$(grep -o 'TOTALS .*' duckdb.log)
+          actual=$(grep -o 'TOTALS .*' target.log)
+          echo "duckdb:               $expected"
+          echo "${{ matrix.target }}: $actual"
+          [ -n "$expected" ] && [ "$expected" = "$actual" ]

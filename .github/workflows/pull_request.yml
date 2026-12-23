@@ -1,0 +1,115 @@
+name: pull-request
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: pr-${{ github.event.number }}
+  cancel-in-progress: true
+
+env:
+  DBT_SEND_ANONYMOUS_USAGE_STATS: "false"
+
+jobs:
+  slim-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      DBT_TARGET: ci
+      DBT_SCHEMA: ci_pr_${{ github.event.number }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: astral-sh/setup-uv@v10.4.2
+      - run: uv sync --locked --project envs/v2
+      - name: Fetch the manifest and the DuckDB file of the last main build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          run_id=$(gh run list --workflow deploy.yml --branch main --status success --limit 1 --json databaseId --jq '.[0].databaseId // empty')
+          mkdir -p state warehouse
+          if [ -n "$run_id" ]; then
+            gh run download "$run_id" --name production --dir state
+            # --defer reads unchanged parents from production, and here production is this file.
+            mv state/shop.duckdb warehouse/shop.duckdb
+          fi
+      - run: uv run --no-sync --project ../envs/v2 dbt deps
+        working-directory: transform
+      - name: Build only what changed
+        working-directory: transform
+        run: |
+          if [ -f ../state/manifest.json ]; then
+            uv run --no-sync --project ../envs/v2 dbt build --select state:modified+ --defer --state ../state
+          else
+            echo "::notice::No production build yet, so this is a full build."
+            (cd .. && uv run --no-sync --project envs/v2 python -m generator.shop init)
+            uv run --no-sync --project ../envs/v2 dbt build
+          fi
+      - name: Drop the throwaway schema
+        if: always()
+        working-directory: transform
+        run: |
+          uv run --no-sync --project ../envs/v2 dbt run-operation drop_ci_schema --args "{schema: $DBT_SCHEMA}"
+
+  project-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [test_history.py test_generator.py, test_tests_can_fail.py, test_slim_ci.py]
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: astral-sh/setup-uv@v10.4.2
+      - run: uv sync --locked --project envs/v2
+      - run: uv run --no-sync --project ../envs/v2 dbt deps
+        working-directory: transform
+      - name: Run the suite
+        working-directory: tests
+        run: uv run --no-sync --project ../envs/v2 pytest -q ${{ matrix.suite }}
+
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: astral-sh/setup-uv@v10.4.2
+      - run: uv sync --locked --project envs/v2
+      - run: uv run --no-sync --project envs/v2 ruff check .
+      - working-directory: transform
+        run: |
+          uv run --no-sync --project ../envs/v2 dbt deps
+          uv run --no-sync --project ../envs/v2 dbt lint
+
+  portability:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: astral-sh/setup-uv@v10.4.2
+      - run: |
+          uv sync --locked --project envs/v2
+          uv sync --locked --project envs/v1-fabric
+      - run: uv run --no-sync --project ../envs/v2 dbt deps
+        working-directory: transform
+      - name: Parse the compiled SQL in each cloud dialect
+        run: uv run --no-sync --project envs/v1-fabric python scripts/check_dialects.py
+      - name: Build on the v1.12 engine that Fabric uses
+        run: |
+          uv run --no-sync --project envs/v2 python -m generator.shop init
+          uv run --no-sync --project envs/v2 python scripts/build.py --engine v1-fabric
+          uv run --no-sync --project envs/v2 python scripts/check_manifest.py transform/target/v1-fabric-duckdb/manifest.json
+
+  airflow:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - run: docker build --file airflow/Dockerfile --tag shop-airflow:ci .
+      - name: Load the DAGs
+        run: >
+          docker run --rm --volume "$PWD/airflow/tests:/tests:ro" shop-airflow:ci
+          sh -c "airflow db migrate > /dev/null && python /tests/check_dags.py"

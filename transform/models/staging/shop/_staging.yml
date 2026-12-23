@@ -1,0 +1,73 @@
+models:
+  - name: stg_shop__customers
+    description: Current customers. One row per customer_id.
+    columns:
+      - name: customer_id
+        description: Primary key.
+        data_tests: [unique, not_null]
+      - {name: full_name, description: Full name., config: {meta: {contains_pii: true}}}
+      - {name: email, description: Email in lower case., config: {meta: {contains_pii: true}}}
+      - name: segment
+        description: Customer segment.
+        data_tests:
+          - accepted_values: {arguments: {values: [CONSUMER, BUSINESS, STUDENT]}}
+
+  - name: stg_shop__products
+    description: Current products. One row per product_id.
+    columns:
+      - name: product_id
+        description: Primary key.
+        data_tests: [unique, not_null]
+      - name: unit_price
+        description: List price in INR.
+        data_tests:
+          - dbt_utils.accepted_range: {arguments: {min_value: 0}}
+
+  - name: stg_shop__orders
+    description: Orders with a clean status. One row per order_id.
+    columns:
+      - name: order_id
+        description: Primary key.
+        data_tests: [unique, not_null]
+      - name: order_status
+        description: Upper-case status.
+        data_tests:
+          - accepted_values: {arguments: {values: [PLACED, SHIPPED, DELIVERED, CANCELLED]}}
+      - name: currency_code
+        description: Currency the order was billed in.
+        data_tests:
+          - accepted_values: {arguments: {values: [INR, USD, EUR]}}
+      - {name: billed_amount, description: Total the shop billed. Used to reconcile.}
+
+  - name: stg_shop__order_items
+    description: Newest version of each order line. One row per order_line_id.
+    columns:
+      - name: order_line_id
+        description: Primary key.
+        data_tests: [unique, not_null]
+      - name: quantity
+        description: Units ordered. A very large order is a warning, not a failure.
+        data_tests:
+          - dbt_utils.accepted_range:
+              arguments: {min_value: 1, max_value: 20}
+              config: {severity: warn}
+      - {name: discount_pct, description: Discount as received. May be missing or above the cap.}
+
+  - name: stg_shop__payments
+    description: Newest version of each payment. One row per payment_id.
+    columns:
+      - name: payment_id
+        description: Primary key.
+        data_tests: [unique, not_null]
+      - name: payment_method
+        description: How the customer paid.
+        data_tests:
+          - accepted_values: {arguments: {values: [CARD, UPI, NETBANKING, WALLET]}}
+      - name: payment_kind
+        description: SALE or REFUND.
+        data_tests:
+          - accepted_values: {arguments: {values: [SALE, REFUND]}}
+      - name: payment_status
+        description: SETTLED or FAILED.
+        data_tests:
+          - accepted_values: {arguments: {values: [SETTLED, FAILED]}}

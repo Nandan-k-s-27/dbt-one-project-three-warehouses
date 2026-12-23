@@ -1,0 +1,21 @@
+# Copies the generator's raw rows to a cloud warehouse, so every target starts from
+# identical data. Separate from transform/ so that raw tables stay sources there.
+name: shop_loader
+version: "1.0.0"
+config-version: 2
+profile: shop
+seed-paths: ["seeds"]
+macro-paths: ["macros"]
+
+seeds:
+  shop_loader:
+    customers:
+      +column_types: {created_at: &ts "{{ 'datetime2(6)' if target.type == 'fabric' else 'timestamp_ntz' if target.type == 'snowflake' else 'timestamp' }}", updated_at: *ts, loaded_at: *ts}
+    products:
+      +column_types: {unit_price: "decimal(18,2)", created_at: *ts, updated_at: *ts, loaded_at: *ts}
+    orders:
+      +column_types: {order_ts: *ts, amount: "decimal(18,2)", updated_at: *ts, loaded_at: *ts}
+    order_items:
+      +column_types: {unit_price: "decimal(18,2)", discount_pct: "decimal(5,2)", updated_at: *ts, loaded_at: *ts}
+    payments:
+      +column_types: {payment_ts: *ts, amount: "decimal(18,2)", updated_at: *ts, loaded_at: *ts}

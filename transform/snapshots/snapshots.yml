@@ -1,0 +1,25 @@
+snapshots:
+  - name: snap_customers
+    relation: source('shop', 'customers')
+    description: >
+      One row per version of a customer. A deleted customer gets a closing row with
+      dbt_is_deleted = 'True' instead of vanishing.
+    config: &scd2
+      schema: snapshots
+      unique_key: customer_id
+      strategy: timestamp
+      updated_at: updated_at
+      hard_deletes: new_record
+    data_tests:
+      - one_current_row: {arguments: {unique_key: customer_id}}
+      - no_overlapping_periods: {arguments: {unique_key: customer_id}}
+
+  - name: snap_products
+    relation: source('shop', 'products')
+    description: One row per version of a product, so past prices stay known.
+    config:
+      <<: *scd2
+      unique_key: product_id
+    data_tests:
+      - one_current_row: {arguments: {unique_key: product_id}}
+      - no_overlapping_periods: {arguments: {unique_key: product_id}}

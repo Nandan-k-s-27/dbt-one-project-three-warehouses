@@ -1,0 +1,172 @@
+# Schema files cannot call macros, so the two type names that differ live here once.
+anchors:
+  - &string "{{ 'string' if target.type == 'databricks' else 'varchar(256)' if target.type == 'fabric' else 'varchar' }}"
+  - &timestamp "{{ 'datetime2(6)' if target.type == 'fabric' else 'timestamp_ntz' if target.type == 'snowflake' else 'timestamp' }}"
+  - &boolean "{{ 'bit' if target.type == 'fabric' else 'boolean' }}"
+
+models:
+  - name: dim_customers
+    description: "Grain: one row per customer version. Join facts on customer_key to see the customer as they were."
+    columns:
+      - name: customer_key
+        description: Primary key, one per version.
+        data_type: *string
+        data_tests: [unique, not_null]
+      - {name: customer_id, data_type: integer, description: Business key. Repeats across versions.}
+      - {name: version_number, data_type: integer, description: 1 for the oldest known version.}
+      - {name: full_name, data_type: *string, description: Full name., config: {meta: {contains_pii: true}}}
+      - {name: email, data_type: *string, description: Email in lower case., config: {meta: {contains_pii: true}}}
+      - {name: city, data_type: *string, description: City in this version.}
+      - {name: segment, data_type: *string, description: Segment in this version.}
+      - {name: valid_from, data_type: *timestamp, description: Start of the version (inclusive).}
+      - {name: valid_to, data_type: *timestamp, description: End of the version (exclusive). Null while open.}
+      - {name: is_current, data_type: *boolean, description: The open version.}
+      - {name: is_deleted, data_type: *boolean, description: The customer no longer exists in the source.}
+
+  - name: dim_products
+    description: "Grain: one row per product, at its current values."
+    config: {access: public}
+    columns:
+      - name: product_id
+        description: Primary key.
+        data_type: integer
+        data_tests: [unique, not_null]
+      - {name: product_name, data_type: *string, description: Product name.}
+      - {name: category, data_type: *string, description: Category.}
+      - {name: unit_price, data_type: "decimal(18,2)", description: Current list price in INR.}
+      - {name: previous_unit_price, data_type: "decimal(18,2)", description: Price before the last change.}
+      - {name: times_changed, data_type: integer, description: Changes since the first snapshot.}
+      - {name: is_deleted, data_type: *boolean, description: The product no longer exists in the source.}
+
+  - name: dim_dates
+    description: "Grain: one row per calendar day, 2024 to 2030."
+    config: {access: public}
+    columns:
+      - name: date_day
+        description: Primary key.
+        data_type: date
+        data_tests: [unique, not_null]
+      - {name: year_number, data_type: integer, description: Calendar year.}
+      - {name: quarter_number, data_type: integer, description: 1 to 4.}
+      - {name: month_number, data_type: integer, description: 1 to 12.}
+      - {name: month_start, data_type: date, description: First day of the month.}
+      - {name: iso_day_of_week, data_type: integer, description: Monday is 1 and Sunday is 7.}
+      - {name: is_weekend, data_type: *boolean, description: Saturday or Sunday.}
+
+  - name: fct_order_lines
+    description: "Grain: one row per order line. Cancelled lines stay, with net amounts of 0."
+    columns:
+      - name: order_line_id
+        description: Primary key.
+        data_type: integer
+        data_tests: [unique, not_null]
+      - {name: order_id, data_type: integer, description: Order the line belongs to.}
+      - name: customer_key
+        description: Customer version that was valid when the order was placed.
+        data_type: *string
+        # `relationships` ignores nulls, so an unmatched customer needs its own guard.
+        constraints: [{type: not_null}]
+        data_tests:
+          - relationships: {arguments: {to: ref('dim_customers'), field: customer_key}}
+      - name: product_id
+        description: Product sold.
+        data_type: integer
+        data_tests:
+          - relationships: {arguments: {to: ref('dim_products'), field: product_id}}
+      - name: order_date
+        description: Day the order was placed (UTC).
+        data_type: date
+        data_tests:
+          - relationships: {arguments: {to: ref('dim_dates'), field: date_day}}
+      - {name: order_status, data_type: *string, description: Latest status of the order.}
+      - {name: is_cancelled, data_type: *boolean, description: The order was cancelled.}
+      - {name: currency_code, data_type: *string, description: Billing currency.}
+      - {name: quantity, data_type: integer, description: Units.}
+      - {name: unit_price, data_type: "decimal(18,2)", description: Price per unit in billing currency.}
+      - name: discount_pct
+        description: Discount applied after the billing rule.
+        data_type: "decimal(5,2)"
+        data_tests:
+          - dbt_utils.accepted_range: {arguments: {min_value: 0, max_value: 40}}
+      - {name: gross_amount, data_type: "decimal(18,2)", description: Before discount and cancellation.}
+      - name: net_amount
+        description: Billed amount in billing currency.
+        data_type: "decimal(18,2)"
+        data_tests:
+          - dbt_utils.accepted_range: {arguments: {min_value: 0}}
+      - {name: net_amount_inr, data_type: "decimal(18,2)", description: Billed amount in INR.}
+      - {name: updated_at, data_type: *timestamp, description: Last change in the source.}
+      - {name: loaded_at, data_type: *timestamp, description: Last delivery. Incremental watermark.}
+
+  - name: fct_payments
+    description: "Grain: one row per payment or refund attempt."
+    columns:
+      - name: payment_id
+        description: Primary key.
+        data_type: integer
+        data_tests: [unique, not_null]
+      - name: order_id
+        description: Order that was paid.
+        data_type: integer
+        data_tests:
+          - relationships: {arguments: {to: ref('fct_order_lines'), field: order_id}}
+      - name: customer_key
+        description: Customer version that was valid when the payment was made.
+        data_type: *string
+        # `relationships` ignores nulls, so an unmatched customer needs its own guard.
+        constraints: [{type: not_null}]
+        data_tests:
+          - relationships: {arguments: {to: ref('dim_customers'), field: customer_key}}
+      - name: payment_date
+        description: Day of the payment (UTC).
+        data_type: date
+        data_tests:
+          - relationships: {arguments: {to: ref('dim_dates'), field: date_day}}
+      - {name: payment_method, data_type: *string, description: How the customer paid.}
+      - {name: payment_kind, data_type: *string, description: SALE or REFUND.}
+      - {name: payment_status, data_type: *string, description: SETTLED or FAILED.}
+      - {name: is_late, data_type: *boolean, description: A sale paid more than 7 days after the order.}
+      - {name: currency_code, data_type: *string, description: Billing currency.}
+      - {name: amount, data_type: "decimal(18,2)", description: "Amount attempted, never negative."}
+      - {name: settled_amount, data_type: "decimal(18,2)", description: Money moved. Refunds are negative and failures are 0.}
+      - {name: settled_amount_inr, data_type: "decimal(18,2)", description: Money moved in INR.}
+      - {name: updated_at, data_type: *timestamp, description: Last change in the source.}
+      - {name: loaded_at, data_type: *timestamp, description: Last delivery. Incremental watermark.}
+
+  - name: fct_daily_revenue
+    description: "Grain: one row per order date."
+    config: {access: public}
+    data_tests:
+      - dbt_utils.unique_combination_of_columns: {arguments: {combination_of_columns: [order_date]}}
+    columns:
+      - name: order_date
+        description: Primary key.
+        data_type: date
+        data_tests:
+          - relationships: {arguments: {to: ref('dim_dates'), field: date_day}}
+      - {name: orders, data_type: integer, description: Orders that were not cancelled.}
+      - {name: cancelled_orders, data_type: integer, description: Cancelled orders.}
+      - {name: units, data_type: integer, description: Units in orders that were not cancelled.}
+      - name: net_revenue_inr
+        description: Net revenue in INR at the planning rate.
+        data_type: "decimal(18,2)"
+
+  - name: mart_customer_retention
+    description: "Grain: one row per cohort month and month since the first order, up to 6."
+    config: {access: public}
+    data_tests:
+      - dbt_utils.unique_combination_of_columns: {arguments: {combination_of_columns: [cohort_month, months_since_first]}}
+    columns:
+      - name: cohort_month
+        description: Month of the customer's first kept order.
+        data_type: date
+        data_tests:
+          - relationships: {arguments: {to: ref('dim_dates'), field: date_day}}
+      - {name: months_since_first, data_type: integer, description: 0 is the cohort month.}
+      - {name: cohort_size, data_type: integer, description: Customers in the cohort.}
+      - {name: active_customers, data_type: integer, description: Cohort customers who ordered that month.}
+      - name: retention_rate
+        description: active_customers divided by cohort_size.
+        data_type: "decimal(9,4)"
+        data_tests:
+          - dbt_utils.accepted_range: {arguments: {min_value: 0, max_value: 1}}

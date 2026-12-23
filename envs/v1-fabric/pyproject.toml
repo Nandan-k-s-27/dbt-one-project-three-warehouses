@@ -1,0 +1,16 @@
+[project]
+name = "shop-dbt-v1-fabric"
+version = "0.1.0"
+description = "dbt v1.12 engine: Microsoft Fabric target (dbt v2 has no Fabric adapter), plus DuckDB for cross-engine checks"
+requires-python = ">=3.12,<3.14"
+dependencies = [
+  "dbt-core==1.12.8",
+  "dbt-fabric==1.12.0",
+  # Same project on the v1 engine without a cloud account; pinned to the file format v2 can read.
+  "dbt-duckdb==1.12.0",
+  "duckdb==1.5.6",
+  "sqlfluff==4.6.1",
+]
+
+[tool.uv]
+package = false

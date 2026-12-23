@@ -1,0 +1,12 @@
+exposures:
+  - name: revenue_and_retention_report
+    label: Revenue and retention report
+    type: dashboard
+    maturity: low
+    description: Example BI report. It may read public marts only.
+    depends_on:
+      - ref('fct_daily_revenue')
+      - ref('mart_customer_retention')
+      - ref('dim_dates')
+    owner:
+      name: Shop analytics

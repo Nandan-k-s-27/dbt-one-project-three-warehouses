@@ -1,0 +1,22 @@
+sources:
+  - name: shop
+    description: Raw shop tables, filled by generator/ on DuckDB and by loader/ on the cloud warehouses.
+    schema: "{{ var('raw_schema') }}"
+    tables:
+      - name: customers
+        description: Replicated in place, one row per living customer. Deletes remove the row.
+        config: &fresh
+          loaded_at_field: loaded_at
+          freshness:
+            warn_after: {count: 24, period: hour}
+            error_after: {count: 48, period: hour}
+      - name: products
+        description: Replicated in place, one row per product.
+      - name: orders
+        description: Replicated in place, one row per order. `amount` is what the shop billed.
+        config: *fresh
+      - name: order_items
+        description: Append-only, delivered at least once. Holds repeated and corrected lines.
+      - name: payments
+        description: Append-only, delivered at least once.
+        config: *fresh

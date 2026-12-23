@@ -1,0 +1,64 @@
+name: deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy
+
+env:
+  DBT_SEND_ANONYMOUS_USAGE_STATS: "false"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: astral-sh/setup-uv@v10.4.2
+      - run: uv sync --locked --project envs/v2
+      - run: uv run --no-sync --project envs/v2 python -m generator.shop init
+      - run: uv run --no-sync --project envs/v2 python scripts/build.py --target duckdb
+      - run: uv run --no-sync --project envs/v2 python scripts/check_manifest.py transform/target/v2-duckdb/manifest.json
+      - name: Collect what the next pull request compares with
+        run: |
+          mkdir production
+          cp transform/target/v2-duckdb/manifest.json warehouse/shop.duckdb production/
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: production
+          path: production
+          if-no-files-found: error
+          retention-days: 90
+      - name: Generate the docs site
+        working-directory: transform
+        # The output folder also holds compiled SQL, seed data and stored test failures.
+        # Copy the site alone, so that failing rows are never published.
+        run: |
+          uv run --no-sync --project ../envs/v2 dbt docs generate --target-path ../docs-build
+          mkdir ../site
+          cp -r ../docs-build/index.html ../docs-build/assets ../docs-build/info_schema ../site/
+      - uses: actions/upload-pages-artifact@v5.0.1
+        with:
+          path: site
+
+  docs:
+    needs: build
+    # Turn on Pages (source: GitHub Actions), then set the repository variable PAGES_ENABLED to true.
+    if: vars.PAGES_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v5.0.1

@@ -1,0 +1,81 @@
+name: shop
+version: "1.0.0"
+config-version: 2
+profile: shop
+require-dbt-version: [">=1.12.0", "<3.0.0"]
+
+model-paths: ["models"]
+snapshot-paths: ["snapshots"]
+macro-paths: ["macros"]
+test-paths: ["tests"]
+seed-paths: ["seeds"]
+clean-targets: ["target", "dbt_packages"]
+
+vars:
+  raw_schema: raw
+  # dim_dates covers date_spine_start for date_spine_days days (to 2030-12-31).
+  date_spine_start: "2024-01-01"
+  date_spine_days: 2557
+  # Hours of loader history an incremental run reads again. See docs/architecture.md.
+  incremental_lookback_hours: 72
+  late_payment_days: 7
+  retention_months: 6
+  # Set both to rebuild one range of business dates (the Airflow backfill does).
+  backfill_start: null
+  backfill_end: null
+  # Only for scripts/check_dialects.py, which compiles without a connection.
+  assume_incremental: false
+
+  dbt_project_evaluator:
+    marts_prefixes: ["fct_", "dim_", "mart_"]
+    # Each entry is a decision, not a to-do.
+    dbt_project_evaluator_exceptions:
+      # The date spine has no source.
+      fct_root_models: [dim_dates]
+      # These keys pass through unchanged and are tested on the staging model or the mart.
+      fct_missing_primary_key_tests: ["int_%"]
+      # Both land in the same load as `orders`, whose freshness is checked.
+      fct_sources_without_freshness: [shop.products, shop.order_items]
+
+# dbt-fabric ships T-SQL versions of the dbt_utils macros in its own `dbt` namespace.
+dispatch:
+  - macro_namespace: dbt_utils
+    search_order: ["shop", "dbt", "dbt_utils"]
+
+models:
+  +persist_docs:
+    relation: "{{ target.type != 'duckdb' }}"
+    columns: "{{ target.type != 'duckdb' }}"
+  shop:
+    +group: shop_analytics
+    staging:
+      +materialized: view
+      +access: private
+    intermediate:
+      # A view on a view on a view is slow on Fabric, so this layer is stored there.
+      +materialized: "{{ 'table' if target.type == 'fabric' else 'view' }}"
+      +access: private
+    marts:
+      +materialized: table
+      +access: protected
+      +contract:
+        enforced: true
+
+seeds:
+  shop:
+    +schema: reference
+
+data_tests:
+  shop:
+    +group: shop_analytics      # v1.12 refuses a test on a private model without it
+    +store_failures: true
+    +schema: test_failures
+
+# Governance rules from the evaluator package. dbt v2 runs them before every build and
+# stops on a violation. dbt v1.12 ignores this block.
+checks:
+  dbt_project_evaluator:
+    +severity: error
+    testing:
+      fct_test_coverage:
+        +enabled: false         # counts data tests only; intermediate logic has unit tests

@@ -1,0 +1,12 @@
+seeds:
+  - name: exchange_rates
+    description: >
+      Planning rate to INR, one row per currency. Reporting uses constant currency, so a
+      rate movement never looks like a change in sales.
+    config:
+      column_types:
+        currency_code: varchar(3)
+        rate_to_inr: decimal(18,6)
+    columns:
+      - {name: currency_code, description: ISO 4217 code. Primary key.}
+      - {name: rate_to_inr, description: INR for one unit of the currency.}

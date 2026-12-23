@@ -1,0 +1,124 @@
+unit_tests:
+  - name: discount_rule_caps_at_40_and_ignores_bad_values
+    model: int_order_lines_priced
+    given:
+      - input: ref('int_orders_converted')
+        rows:
+          - {order_id: 1, currency_code: INR, rate_to_inr: 1, is_cancelled: false}
+      - input: ref('stg_shop__order_items')
+        rows:
+          - {order_line_id: 1, order_id: 1, quantity: 2, unit_price: 100.00, discount_pct: 12.50}
+          - {order_line_id: 2, order_id: 1, quantity: 1, unit_price: 100.00, discount_pct: 55.00}
+          - {order_line_id: 3, order_id: 1, quantity: 1, unit_price: 100.00, discount_pct: null}
+          - {order_line_id: 4, order_id: 1, quantity: 1, unit_price: 100.00, discount_pct: -5.00}
+    expect:
+      rows:
+        - {order_line_id: 1, discount_pct: 12.50, net_amount: 175.00}
+        - {order_line_id: 2, discount_pct: 40.00, net_amount: 60.00}
+        - {order_line_id: 3, discount_pct: 0.00, net_amount: 100.00}
+        - {order_line_id: 4, discount_pct: 0.00, net_amount: 100.00}
+
+  - name: cancelled_line_keeps_gross_and_loses_net
+    model: int_order_lines_priced
+    given:
+      - input: ref('int_orders_converted')
+        rows:
+          - {order_id: 1, currency_code: INR, rate_to_inr: 1, is_cancelled: true}
+      - input: ref('stg_shop__order_items')
+        rows:
+          - {order_line_id: 1, order_id: 1, quantity: 2, unit_price: 100.00, discount_pct: 0.00}
+    expect:
+      rows:
+        - {order_line_id: 1, gross_amount: 200.00, net_amount: 0.00, net_amount_inr: 0.00}
+
+  - name: currency_conversion_rounds_the_billed_amount
+    model: int_order_lines_priced
+    given:
+      - input: ref('int_orders_converted')
+        rows:
+          - {order_id: 1, currency_code: EUR, rate_to_inr: 92.5, is_cancelled: false}
+      - input: ref('stg_shop__order_items')
+        rows:
+          - {order_line_id: 1, order_id: 1, quantity: 1, unit_price: 9.99, discount_pct: 5.00}
+    expect:
+      rows:
+        # 9.99 less 5 percent is 9.4905, billed as 9.49. 9.49 * 92.5 is 877.825.
+        - {order_line_id: 1, net_amount: 9.49, net_amount_inr: 877.83}
+
+  - name: payment_is_late_only_after_day_7
+    model: int_payments_classified
+    given:
+      - input: ref('int_orders_converted')
+        rows:
+          - {order_id: 1, order_date: 2026-01-01, rate_to_inr: 1}
+      - input: ref('stg_shop__payments')
+        rows:
+          - {payment_id: 1, order_id: 1, payment_ts: 2026-01-08 23:00:00, payment_kind: SALE, payment_status: SETTLED, amount: 10.00}
+          - {payment_id: 2, order_id: 1, payment_ts: 2026-01-09 00:00:00, payment_kind: SALE, payment_status: SETTLED, amount: 10.00}
+          - {payment_id: 3, order_id: 1, payment_ts: 2026-02-01 00:00:00, payment_kind: REFUND, payment_status: SETTLED, amount: 10.00}
+    expect:
+      rows:
+        - {payment_id: 1, is_late: false}
+        - {payment_id: 2, is_late: true}
+        - {payment_id: 3, is_late: false}
+
+  - name: refund_is_negative_and_failure_is_zero
+    model: int_payments_classified
+    given:
+      - input: ref('int_orders_converted')
+        rows:
+          - {order_id: 1, order_date: 2026-01-01, rate_to_inr: 85}
+      - input: ref('stg_shop__payments')
+        rows:
+          - {payment_id: 1, order_id: 1, payment_kind: SALE, payment_status: SETTLED, amount: 10.00}
+          - {payment_id: 2, order_id: 1, payment_kind: REFUND, payment_status: SETTLED, amount: 4.00}
+          - {payment_id: 3, order_id: 1, payment_kind: SALE, payment_status: FAILED, amount: 10.00}
+    expect:
+      rows:
+        - {payment_id: 1, settled_amount: 10.00, settled_amount_inr: 850.00}
+        - {payment_id: 2, settled_amount: -4.00, settled_amount_inr: -340.00}
+        - {payment_id: 3, settled_amount: 0.00, settled_amount_inr: 0.00}
+
+  - name: retention_window_stops_and_empty_months_read_zero
+    model: mart_customer_retention
+    overrides:
+      vars: {retention_months: 2}
+    given:
+      - input: ref('int_customer_orders_sequenced')
+        rows:
+          - {customer_id: 1, cohort_month: 2026-01-01, order_month: 2026-01-01, months_since_first: 0}
+          - {customer_id: 2, cohort_month: 2026-01-01, order_month: 2026-01-01, months_since_first: 0}
+          - {customer_id: 1, cohort_month: 2026-01-01, order_month: 2026-03-01, months_since_first: 2}
+          - {customer_id: 2, cohort_month: 2026-01-01, order_month: 2026-04-01, months_since_first: 3}
+    expect:
+      rows:
+        - {cohort_month: 2026-01-01, months_since_first: 0, cohort_size: 2, active_customers: 2, retention_rate: 1.0000}
+        - {cohort_month: 2026-01-01, months_since_first: 1, cohort_size: 2, active_customers: 0, retention_rate: 0.0000}
+        - {cohort_month: 2026-01-01, months_since_first: 2, cohort_size: 2, active_customers: 1, retention_rate: 0.5000}
+
+  # dbt v2.0.20 treats any two timestamps as equal in a unit test (it prints [unsupported]),
+  # so is_backdated carries this check there. v1.12 compares valid_from as well.
+  - name: first_customer_version_covers_earlier_orders
+    model: int_customers_versioned
+    given:
+      - input: ref('snap_customers')
+        rows:
+          - {customer_id: 1, city: Pune, dbt_valid_from: 2026-01-10 00:00:00, dbt_valid_to: 2026-02-01 00:00:00, dbt_is_deleted: "False"}
+          - {customer_id: 1, city: Delhi, dbt_valid_from: 2026-02-01 00:00:00, dbt_valid_to: null, dbt_is_deleted: "True"}
+    expect:
+      rows:
+        - {customer_id: 1, city: Pune, valid_from: 1900-01-01 00:00:00, is_backdated: true, is_current: false, is_deleted: false}
+        - {customer_id: 1, city: Delhi, valid_from: 2026-02-01 00:00:00, is_backdated: false, is_current: true, is_deleted: true}
+
+  - name: newest_line_version_wins
+    model: stg_shop__order_items
+    given:
+      - input: source('shop', 'order_items')
+        rows:
+          - {order_line_id: 1, quantity: 1, updated_at: 2026-01-01 00:00:00, loaded_at: 2026-01-01 00:00:00}
+          - {order_line_id: 1, quantity: 2, updated_at: 2026-01-05 00:00:00, loaded_at: 2026-01-05 00:00:00}
+          # An old version delivered again later must not win.
+          - {order_line_id: 1, quantity: 1, updated_at: 2026-01-01 00:00:00, loaded_at: 2026-01-09 00:00:00}
+    expect:
+      rows:
+        - {order_line_id: 1, quantity: 2}

@@ -1,0 +1,18 @@
+models:
+  - name: int_customers_versioned
+    description: Customer history with usable validity periods. One row per customer version.
+    columns:
+      - {name: full_name, description: Full name., config: {meta: {contains_pii: true}}}
+      - {name: email, description: Email in lower case., config: {meta: {contains_pii: true}}}
+      - {name: valid_from, description: Start of the version. 1900-01-01 for the first one.}
+      - {name: is_backdated, description: valid_from was moved back because earlier history is unknown.}
+  - name: int_products_versioned
+    description: Product history with the previous price. One row per product version.
+  - name: int_orders_converted
+    description: Orders with the INR planning rate. One row per order_id.
+  - name: int_order_lines_priced
+    description: Order lines after the discount rule, in order currency and INR. One row per order_line_id.
+  - name: int_payments_classified
+    description: Payments with sign, INR amount and lateness. One row per payment_id.
+  - name: int_customer_orders_sequenced
+    description: Kept orders with the customer's cohort month. One row per order_id.

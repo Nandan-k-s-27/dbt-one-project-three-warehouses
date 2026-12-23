@@ -1,0 +1,6 @@
+[sqlfluff]
+dialect = duckdb
+max_line_length = 130
+# ST02 replaces `case when x then true else false end` with a bare condition, which T-SQL
+# cannot select. ST06 reorders columns, and the order here follows meaning.
+exclude_rules = ST02, ST06

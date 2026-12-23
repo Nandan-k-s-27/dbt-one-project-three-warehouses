@@ -1,0 +1,10 @@
+line-length = 120
+target-version = "py312"
+extend-exclude = ["transform/dbt_packages", "envs", "warehouse"]
+
+[lint]
+select = ["E", "F", "I", "B", "UP", "PLW"]
+ignore = ["E501"]  # the long lines are SQL
+
+[lint.isort]
+known-first-party = ["generator", "scripts"]
