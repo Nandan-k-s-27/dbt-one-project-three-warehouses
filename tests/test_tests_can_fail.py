@@ -1,4 +1,4 @@
-"""Plants a fault for each of the 60 tests and requires that test to report it.
+"""Plants a fault for each of the 62 tests and requires that test to report it.
 
 A test that has never failed proves nothing. All faults go into throwaway copies.
 """
@@ -42,6 +42,7 @@ insert into analytics.mart_customer_retention select * from analytics.mart_custo
 -- orphans, values out of range, and revenue the shop never billed
 insert into analytics.fct_order_lines (order_line_id, customer_key, product_id, order_date, currency_code, discount_pct, net_amount)
     values (null, 'nobody', -1, date '1999-01-01', 'INR', 90, -5);
+insert into analytics.fct_order_lines (order_line_id, customer_key) values (0, 'unknown');
 insert into analytics.fct_payments (payment_id, order_id, customer_key, payment_date, amount, settled_amount)
     values (null, -1, 'nobody', date '1999-01-01', 1, -1);
 insert into analytics.fct_daily_revenue (order_date) values (date '1999-01-01');
@@ -86,10 +87,10 @@ def damaged(two_runs, tmp_path_factory):
 def test_every_data_test_reports_its_fault(damaged):
     results = damaged.dbt("test", "--select", "test_type:data", check=False)
     data_tests = {k: v.lower() for k, v in results.items() if k.startswith("test.")}
-    assert len(data_tests) == 49, damaged.output[-3000:]
+    assert len(data_tests) == 51, damaged.output[-3000:]
     assert {k for k, v in data_tests.items() if v not in ("fail", "warn")} == set()
-    assert [k for k, v in data_tests.items() if v == "warn"] == [
-        k for k in data_tests if "order_items_quantity" in k], "only the volume check is a warning"
+    assert {k for k, v in data_tests.items() if v == "warn"} == {
+        k for k in data_tests if "order_items_quantity" in k or "customers_are_known" in k}
 
 
 def test_every_unit_test_reports_its_fault(two_runs, tmp_path):

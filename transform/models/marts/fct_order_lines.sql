@@ -16,7 +16,7 @@ with changed_lines as (
 select
     l.order_line_id,
     l.order_id,
-    c.customer_key,
+    coalesce(c.customer_key, 'unknown') as customer_key,
     l.product_id,
     l.order_date,
     l.order_status,

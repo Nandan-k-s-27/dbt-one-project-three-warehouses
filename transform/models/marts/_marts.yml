@@ -1,4 +1,4 @@
-# Schema files cannot call macros, so the two type names that differ live here once.
+# Schema files cannot call macros, so the three type names that differ live here once.
 anchors:
   - &string "{{ 'string' if target.type == 'databricks' else 'varchar(256)' if target.type == 'fabric' else 'varchar' }}"
   - &timestamp "{{ 'datetime2(6)' if target.type == 'fabric' else 'timestamp_ntz' if target.type == 'snowflake' else 'timestamp' }}"
@@ -6,13 +6,13 @@ anchors:
 
 models:
   - name: dim_customers
-    description: "Grain: one row per customer version. Join facts on customer_key to see the customer as they were."
+    description: "Grain: one row per customer version, plus one row with the key `unknown`. Join facts on customer_key to see the customer as they were."
     columns:
       - name: customer_key
         description: Primary key, one per version.
         data_type: *string
         data_tests: [unique, not_null]
-      - {name: customer_id, data_type: integer, description: Business key. Repeats across versions.}
+      - {name: customer_id, data_type: integer, description: Business key. Repeats across versions. -1 on the `unknown` row.}
       - {name: version_number, data_type: integer, description: 1 for the oldest known version.}
       - {name: full_name, data_type: *string, description: Full name., config: {meta: {contains_pii: true}}}
       - {name: email, data_type: *string, description: Email in lower case., config: {meta: {contains_pii: true}}}
@@ -64,7 +64,6 @@ models:
       - name: customer_key
         description: Customer version that was valid when the order was placed.
         data_type: *string
-        # `relationships` ignores nulls, so an unmatched customer needs its own guard.
         constraints: [{type: not_null}]
         data_tests:
           - relationships: {arguments: {to: ref('dim_customers'), field: customer_key}}
@@ -113,7 +112,6 @@ models:
       - name: customer_key
         description: Customer version that was valid when the payment was made.
         data_type: *string
-        # `relationships` ignores nulls, so an unmatched customer needs its own guard.
         constraints: [{type: not_null}]
         data_tests:
           - relationships: {arguments: {to: ref('dim_customers'), field: customer_key}}
@@ -125,7 +123,7 @@ models:
       - {name: payment_method, data_type: *string, description: How the customer paid.}
       - {name: payment_kind, data_type: *string, description: SALE or REFUND.}
       - {name: payment_status, data_type: *string, description: SETTLED or FAILED.}
-      - {name: is_late, data_type: *boolean, description: A sale paid more than 7 days after the order.}
+      - {name: is_late, data_type: *boolean, description: A sale that settled more than 7 days after the order.}
       - {name: currency_code, data_type: *string, description: Billing currency.}
       - {name: amount, data_type: "decimal(18,2)", description: "Amount attempted, never negative."}
       - {name: settled_amount, data_type: "decimal(18,2)", description: Money moved. Refunds are negative and failures are 0.}
@@ -152,7 +150,7 @@ models:
         data_type: "decimal(18,2)"
 
   - name: mart_customer_retention
-    description: "Grain: one row per cohort month and month since the first order, up to 6."
+    description: "Grain: one row per cohort month and month since the first order, up to 6. The newest month is month to date."
     config: {access: public}
     data_tests:
       - dbt_utils.unique_combination_of_columns: {arguments: {combination_of_columns: [cohort_month, months_since_first]}}

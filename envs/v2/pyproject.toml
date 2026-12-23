@@ -7,7 +7,6 @@ dependencies = [
   "dbt==2.0.20",
   # dbt 2.0.20 bundles DuckDB 1.5.4 and cannot open files written by DuckDB 2.x.
   "duckdb==1.5.6",
-  "pyyaml>=6.0.2",
 ]
 
 [dependency-groups]

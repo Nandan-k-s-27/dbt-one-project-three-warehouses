@@ -1,4 +1,4 @@
-"""The pull request flow from .github/workflows/pull_request.yml, run on a copy."""
+"""The pull request flow from .github/workflows/checks.yml, run on a copy."""
 
 from __future__ import annotations
 

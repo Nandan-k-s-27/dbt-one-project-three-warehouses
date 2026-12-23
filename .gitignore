@@ -3,6 +3,10 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 .env
+.env.*
+!.env.example
+*.p8
+*.pem
 warehouse/
 logs/
 state/
@@ -10,8 +14,6 @@ site/
 transform/target*/
 transform/dbt_packages/
 loader/target*/
-loader/dbt_packages/
 loader/seeds/*.csv
 .user.yml
-airflow/logs/
 docs-build/

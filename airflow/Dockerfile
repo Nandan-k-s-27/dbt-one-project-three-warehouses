@@ -8,14 +8,15 @@ RUN uv sync --locked --no-dev --no-cache --project /opt/venvs/dbt-v2
 COPY envs/airflow/pyproject.toml envs/airflow/uv.lock /opt/venvs/airflow/
 RUN uv sync --locked --no-dev --no-cache --project /opt/venvs/airflow
 
+# The triggerer imports the deadline callback from the DAGs folder, which is not on its own path.
 ENV PATH=/opt/venvs/airflow/.venv/bin:$PATH \
+    PYTHONPATH=/opt/shop/airflow/dags \
     AIRFLOW_HOME=/opt/airflow \
     AIRFLOW__CORE__DAGS_FOLDER=/opt/shop/airflow/dags \
     AIRFLOW__CORE__LOAD_EXAMPLES=false \
-    AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_ALL_ADMINS=true \
     AIRFLOW__API__WORKERS=1 \
     AIRFLOW__SCHEDULER__PARSING_PROCESSES=1 \
-    AIRFLOW__CORE__PARALLELISM=2 \
+    AIRFLOW__CORE__PARALLELISM=1 \
     SHOP_HOME=/opt/shop \
     DBT_EXECUTABLE=/opt/venvs/dbt-v2/.venv/bin/dbt \
     DBT_SEND_ANONYMOUS_USAGE_STATS=false \

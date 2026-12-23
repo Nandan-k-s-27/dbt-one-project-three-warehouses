@@ -5,7 +5,6 @@ select
     o.order_date,
     o.order_status,
     o.currency_code,
-    o.billed_amount,
     r.rate_to_inr,
     o.updated_at,
     o.loaded_at,

@@ -39,7 +39,7 @@ select
     settled_amount,
     cast(settled_amount * rate_to_inr as decimal(18, 2)) as settled_amount_inr,
     case
-        when payment_kind = 'SALE'
+        when payment_kind = 'SALE' and payment_status = 'SETTLED'
             and {{ dbt.datediff('order_date', 'payment_date', 'day') }} > {{ var('late_payment_days') }}
             then {{ bool_literal(true) }}
         else {{ bool_literal(false) }}

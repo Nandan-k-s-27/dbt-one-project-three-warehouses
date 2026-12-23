@@ -14,7 +14,7 @@ with changed_payments as (
 select
     p.payment_id,
     p.order_id,
-    c.customer_key,
+    coalesce(c.customer_key, 'unknown') as customer_key,
     p.payment_date,
     p.payment_method,
     p.payment_kind,

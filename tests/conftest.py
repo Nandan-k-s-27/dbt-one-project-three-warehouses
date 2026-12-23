@@ -30,7 +30,7 @@ class Warehouse:
         results.unlink(missing_ok=True)
         run = subprocess.run(
             [dbt_path("v2"), *args], cwd=self.project, capture_output=True, text=True, encoding="utf-8", check=False,
-            env={**os.environ, "SHOP_DUCKDB_PATH": str(self.db), "DBT_TARGET_PATH": str(target),
+            env={**os.environ, "DBT_TARGET": "duckdb", "SHOP_DUCKDB_PATH": str(self.db), "DBT_TARGET_PATH": str(target),
                  "DBT_LOG_PATH": str(self.folder / "logs"), "DBT_SEND_ANONYMOUS_USAGE_STATS": "false", **env})
         self.output = run.stdout + run.stderr
         if check and run.returncode:

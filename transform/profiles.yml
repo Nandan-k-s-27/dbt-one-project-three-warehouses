@@ -1,4 +1,4 @@
-# Committed on purpose: it holds env_var() references only. .env.example lists them.
+# Committed on purpose: it holds env_var() references only. .env.example lists the credentials.
 shop:
   target: "{{ env_var('DBT_TARGET', 'duckdb') }}"
   outputs:

@@ -1,21 +1,25 @@
-name: pull-request
+name: checks
 
 on:
   pull_request:
+  push:
+    branches: [main]
 
 permissions:
   contents: read
   actions: read
 
 concurrency:
-  group: pr-${{ github.event.number }}
-  cancel-in-progress: true
+  group: checks-${{ github.event.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   DBT_SEND_ANONYMOUS_USAGE_STATS: "false"
 
 jobs:
   slim-build:
+    # It compares with the last build of main, so it has no use on main itself.
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
@@ -24,15 +28,18 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          version: "0.14.0"
       - run: uv sync --locked --project envs/v2
       - name: Fetch the manifest and the DuckDB file of the last main build
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          run_id=$(gh run list --workflow deploy.yml --branch main --status success --limit 1 --json databaseId --jq '.[0].databaseId // empty')
+          # `--event push` leaves out runs from a fork whose branch is also called main.
+          run_id=$(gh run list --workflow deploy.yml --branch main --event push --status success --limit 1 --json databaseId --jq '.[0].databaseId // empty')
           mkdir -p state warehouse
-          if [ -n "$run_id" ]; then
-            gh run download "$run_id" --name production --dir state
+          # The artifact expires after 90 days. Then the next step makes a full build.
+          if [ -n "$run_id" ] && gh run download "$run_id" --name production --dir state; then
             # --defer reads unchanged parents from production, and here production is this file.
             mv state/shop.duckdb warehouse/shop.duckdb
           fi
@@ -60,10 +67,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [test_history.py test_generator.py, test_tests_can_fail.py, test_slim_ci.py]
+        suite: [test_history.py test_generator.py, test_recovery.py, test_tests_can_fail.py, test_slim_ci.py]
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          version: "0.14.0"
       - run: uv sync --locked --project envs/v2
       - run: uv run --no-sync --project ../envs/v2 dbt deps
         working-directory: transform
@@ -77,6 +86,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          version: "0.14.0"
       - run: uv sync --locked --project envs/v2
       - run: uv run --no-sync --project envs/v2 ruff check .
       - working-directory: transform
@@ -90,6 +101,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          version: "0.14.0"
       - run: |
           uv sync --locked --project envs/v2
           uv sync --locked --project envs/v1-fabric

@@ -37,7 +37,6 @@ models:
         description: Currency the order was billed in.
         data_tests:
           - accepted_values: {arguments: {values: [INR, USD, EUR]}}
-      - {name: billed_amount, description: Total the shop billed. Used to reconcile.}
 
   - name: stg_shop__order_items
     description: Newest version of each order line. One row per order_line_id.

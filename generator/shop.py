@@ -7,8 +7,8 @@ State lives in the `raw` schema of a DuckDB file, exactly as a loader would leav
                                  and corrected versions sit next to the original row
 
 `init` writes the opening state. Each `batch` then applies every awkward case the
-models must survive. The order total is computed here, in Decimal, without dbt: that
-is what makes the reconciliation test an independent check.
+models must survive. `load` runs whichever of the two is due. The order total is computed
+here, in Decimal, without dbt: that is what makes the reconciliation test an independent check.
 """
 
 from __future__ import annotations
@@ -283,9 +283,15 @@ def export(con, target: Path) -> dict:
     return counts
 
 
+def has_data(con) -> bool:
+    return bool(con.execute(
+        "select count(*) from information_schema.tables where table_schema = 'raw' and table_name = 'batch_log'"
+    ).fetchone()[0])
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(prog="python -m generator.shop", description=__doc__.splitlines()[0])
-    parser.add_argument("command", choices=["init", "batch", "export"])
+    parser.add_argument("command", choices=["init", "batch", "load", "export"])
     parser.add_argument("--db", type=Path, default=DEFAULT_DB)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--days", type=int, default=240)
@@ -298,10 +304,18 @@ def main() -> None:
     args.db.parent.mkdir(parents=True, exist_ok=True)
     with duckdb.connect(str(args.db)) as con:
         con.begin()
-        if args.command == "init":
-            result = init(con, args.seed, now, args.days, args.customers, args.orders or 3000)
-        elif args.command == "batch":
-            result = batch(con, now, args.orders or 40)
+        # Ask the database, not the file system: DuckDB creates the file before the first commit.
+        loaded = has_data(con)
+        command = args.command if args.command != "load" else "batch" if loaded else "init"
+        if command == "init" and loaded:
+            # Marts and snapshots in this file, or on a cloud target, would keep rows that raw no longer has.
+            raise SystemExit(f"{args.db} already holds data. Run `batch`, or delete the file to start again.")
+        if command != "init" and not loaded:
+            raise SystemExit(f"{args.db} has no data yet. Run `init` first.")
+        if command == "init":
+            result = init(con, args.seed, now, args.days, args.customers, 3000 if args.orders is None else args.orders)
+        elif command == "batch":
+            result = batch(con, now, 40 if args.orders is None else args.orders)
         else:
             result = export(con, LOADER_SEEDS)
         con.commit()

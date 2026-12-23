@@ -21,6 +21,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          version: "0.14.0"
       - run: uv sync --locked --project envs/v2
       - run: uv run --no-sync --project envs/v2 python -m generator.shop init
       - run: uv run --no-sync --project envs/v2 python scripts/build.py --target duckdb
@@ -29,6 +31,7 @@ jobs:
         run: |
           mkdir production
           cp transform/target/v2-duckdb/manifest.json warehouse/shop.duckdb production/
+      # Anyone can download this from a public repository. It holds generated data only.
       - uses: actions/upload-artifact@v7.0.2
         with:
           name: production

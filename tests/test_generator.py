@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import csv
+import subprocess
+import sys
 from datetime import datetime, timedelta
 from decimal import Decimal
 
@@ -50,3 +52,20 @@ def test_awkward_rows_are_present():
 def test_rates_match_the_dbt_seed():
     with (ROOT / "transform" / "seeds" / "exchange_rates.csv").open(encoding="utf-8") as handle:
         assert {r["currency_code"]: Decimal(r["rate_to_inr"]) for r in csv.DictReader(handle)} == shop.RATES
+
+
+def test_commands_run_only_in_a_safe_order(tmp_path):
+    def run(command: str, day: int = 1) -> tuple[int, str]:
+        done = subprocess.run(
+            [sys.executable, "-m", "generator.shop", command, "--db", str(tmp_path / "shop.duckdb"),
+             "--as-of", f"2026-06-0{day}", "--customers", "20", "--orders", "5"],
+            cwd=ROOT, capture_output=True, text=True, check=False)
+        return done.returncode, done.stdout + done.stderr
+
+    duckdb.connect(str(tmp_path / "shop.duckdb")).close()  # what a killed first load leaves behind
+    code, text = run("batch")
+    assert code and "Run `init` first" in text
+    assert '"batch": 0' in run("load")[1], "the first load writes the opening state"
+    assert '"batch": 1' in run("load", day=2)[1]
+    code, text = run("init")
+    assert code and "already holds data" in text, "marts and snapshots would keep rows that raw no longer has"

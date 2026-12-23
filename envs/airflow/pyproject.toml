@@ -10,9 +10,6 @@ dependencies = [
   "astronomer-cosmos==1.16.1",
 ]
 
-[dependency-groups]
-dev = ["pytest>=8.4"]
-
 [tool.uv]
 package = false
 # Airflow does not run on Windows; resolve for the container and for CI.

@@ -97,9 +97,10 @@ def test_incremental_equals_full_refresh(two_runs, full_refresh, table):
         assert con.execute(f"(from {inc} except all from {rebuilt}) union all (from {rebuilt} except all from {inc})").fetchall() == []
 
 
-def test_backfill_repairs_only_its_range(full_refresh, now):
+def test_backfill_repairs_only_its_range(full_refresh):
     """Break two days, backfill one: that day is repaired and the other is left alone."""
-    inside, outside = (now - timedelta(days=40)).date(), (now - timedelta(days=60)).date()
+    [(outside,), (inside,)] = full_refresh.sql(
+        "select order_date from analytics.fct_daily_revenue where net_revenue_inr > 0 order by 1 limit 2")
     broken = f"select order_date, sum(net_amount) from analytics.fct_order_lines where order_date in ('{inside}', '{outside}') group by 1"
     before = dict(full_refresh.sql(broken))
     full_refresh.sql(f"update analytics.fct_order_lines set net_amount = 0 where order_date in ('{inside}', '{outside}')")

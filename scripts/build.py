@@ -22,6 +22,7 @@ REQUIRED_ENV = {
     "databricks": ["DATABRICKS_HOST", "DATABRICKS_HTTP_PATH", "DATABRICKS_TOKEN"],
     "fabric": ["FABRIC_HOST", "FABRIC_TENANT_ID", "FABRIC_CLIENT_ID", "FABRIC_CLIENT_SECRET"],
 }
+RAW_TABLES = ["customers", "products", "orders", "order_items", "payments"]
 
 
 def dbt_path(engine: str) -> str:
@@ -56,6 +57,8 @@ def main() -> None:
         sys.exit(f"Target {args.target} needs these environment variables: {', '.join(missing)}")
     if args.load_raw and args.target in ("duckdb", "ci"):
         sys.exit("The generator writes to DuckDB directly; --load-raw is for the cloud targets.")
+    if args.load_raw and not all((ROOT / "loader" / "seeds" / f"{table}.csv").exists() for table in RAW_TABLES):
+        sys.exit("--load-raw needs the CSV export. Run: python -m generator.shop export")
 
     engine = args.engine or DEFAULT_ENGINE.get(args.target, "v2")
     dbt, env = dbt_path(engine), engine_env(engine, args.target)

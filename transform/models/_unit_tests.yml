@@ -56,11 +56,13 @@ unit_tests:
           - {payment_id: 1, order_id: 1, payment_ts: 2026-01-08 23:00:00, payment_kind: SALE, payment_status: SETTLED, amount: 10.00}
           - {payment_id: 2, order_id: 1, payment_ts: 2026-01-09 00:00:00, payment_kind: SALE, payment_status: SETTLED, amount: 10.00}
           - {payment_id: 3, order_id: 1, payment_ts: 2026-02-01 00:00:00, payment_kind: REFUND, payment_status: SETTLED, amount: 10.00}
+          - {payment_id: 4, order_id: 1, payment_ts: 2026-02-01 00:00:00, payment_kind: SALE, payment_status: FAILED, amount: 10.00}
     expect:
       rows:
         - {payment_id: 1, is_late: false}
         - {payment_id: 2, is_late: true}
         - {payment_id: 3, is_late: false}
+        - {payment_id: 4, is_late: false}
 
   - name: refund_is_negative_and_failure_is_zero
     model: int_payments_classified

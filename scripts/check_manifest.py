@@ -12,7 +12,7 @@ from collections import Counter
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-EXPECTED_TESTS = {"data": 49, "unit": 8, "freshness": 3}
+EXPECTED_TESTS = {"data": 51, "unit": 8, "freshness": 3}
 PII_NAMES = re.compile(r"email|full_name|phone|address", re.IGNORECASE)
 # Dialect syntax that belongs in macros/portable/ and nowhere else.
 DIALECT_BRANCH = re.compile(r"target\.type|adapter\.dispatch|::|\bqualify\b", re.IGNORECASE)

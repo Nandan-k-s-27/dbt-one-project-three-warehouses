@@ -20,7 +20,7 @@ vars:
   incremental_lookback_hours: 72
   late_payment_days: 7
   retention_months: 6
-  # Set both to rebuild one range of business dates (the Airflow backfill does).
+  # Set both to rebuild one range of business dates (the Airflow backfill does). One alone is an error.
   backfill_start: null
   backfill_end: null
   # Only for scripts/check_dialects.py, which compiles without a connection.
@@ -43,9 +43,10 @@ dispatch:
     search_order: ["shop", "dbt", "dbt_utils"]
 
 models:
+  # dbt-fabric has no persist_docs and stops the build when it is on.
   +persist_docs:
-    relation: "{{ target.type != 'duckdb' }}"
-    columns: "{{ target.type != 'duckdb' }}"
+    relation: "{{ target.type not in ('duckdb', 'fabric') }}"
+    columns: "{{ target.type not in ('duckdb', 'fabric') }}"
   shop:
     +group: shop_analytics
     staging:

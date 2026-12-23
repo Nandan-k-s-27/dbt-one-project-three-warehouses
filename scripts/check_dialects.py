@@ -10,6 +10,7 @@ statements that dbt writes around a model still need a real build.
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
@@ -54,23 +55,40 @@ NOT_IN_TSQL = {
 }
 
 
-# With --no-introspect, dbt v2 withholds the connection from its own Databricks dateadd and
-# datediff macros, which ask for the compute type and stop. These stand-ins are used in a
-# temporary copy only; the real build keeps dbt's versions.
-DATABRICKS_STUBS = """
+# Extra files for a temporary copy of the project. The real build never sees them.
+EXTRA_FILES = {
+    # With --no-introspect, dbt v2 withholds the connection from its own Databricks dateadd and
+    # datediff macros, which ask for the compute type and stop.
+    "databricks": {"macros/offline_stubs.sql": """
 {% macro databricks__dateadd(datepart, interval, from_date_or_timestamp) %}
     dateadd({{ datepart }}, {{ interval }}, {{ from_date_or_timestamp }}){% endmacro %}
 {% macro databricks__datediff(first_date, second_date, datepart) %}
     datediff({{ datepart }}, {{ first_date }}, {{ second_date }}){% endmacro %}
-"""
+"""},
+    # `compile` stops at the snapshot's select. This also renders the SQL that finds deleted
+    # rows, because the project overrides that part.
+    "fabric": {"macros/offline_stubs.sql": """
+{% macro get_column_schema_from_query(select_sql) %}{{ return([{'column': 'customer_id'}]) }}{% endmacro %}
+{% macro get_columns_in_query(select_sql) %}{{ return(['customer_id']) }}{% endmacro %}
+{% macro get_columns_in_relation(relation) %}{{ return([{'name': 'customer_id'}]) }}{% endmacro %}
+""", "analyses/snapshot_with_deletes.sql": """
+{# What dbt's timestamp strategy returns. It reads a snapshot's config, which an analysis lacks. #}
+{% set strategy = {
+    'unique_key': 'customer_id', 'updated_at': 'updated_at', 'scd_id': 'customer_id', 'hard_deletes': 'new_record',
+    'row_changed': '(snapshotted_data.dbt_valid_from < source_data.updated_at)'} %}
+{{ snapshot_staging_table(strategy, source('shop', 'customers'), ref('snap_customers')) }}
+"""},
+}
 
 
 def compile_target(target: str, folder: Path) -> tuple[str, Path, str]:
     engine, out, project = DEFAULT_ENGINE.get(target, "v2"), folder / target, TRANSFORM
-    if target == "databricks":
-        project = folder / "transform"
+    if target in EXTRA_FILES:
+        project = folder / f"{target}-project"
         shutil.copytree(TRANSFORM, project, ignore=shutil.ignore_patterns("target*", "logs"))
-        (project / "macros" / "offline_stubs.sql").write_text(DATABRICKS_STUBS, encoding="utf-8")
+        for name, text in EXTRA_FILES[target].items():
+            (project / name).parent.mkdir(exist_ok=True)
+            (project / name).write_text(text, encoding="utf-8")
     command = [dbt_path(engine), "compile", "--target", target, "--target-path", str(out),
                "--log-path", str(out / "logs"), "--no-introspect", "--vars", "{assume_incremental: true}"]
     command += ["--no-populate-cache", "--threads", "1"] if engine == "v1-fabric" else ["--static-analysis", "off"]
@@ -99,6 +117,20 @@ def problems(target: str, sql: str) -> list[str]:
     return found
 
 
+def fabric_faults(out: Path) -> list[str]:
+    """Two gaps in dbt-fabric that parse without an error and fail on a real build."""
+    nodes = json.loads((out / "manifest.json").read_text(encoding="utf-8"))["nodes"].values()
+    found = [f"fabric {n['name']}: dbt-fabric cannot persist docs" for n in nodes
+             if any((n["config"].get("persist_docs") or {}).values())]
+    [snapshot] = out.rglob("compiled/**/snapshot_with_deletes.sql")
+    sql = snapshot.read_text(encoding="utf-8")
+    if re.search(r"snapshotted_data\.dbt_scd_id,\s*'True' as dbt_is_deleted", sql):
+        found.append("fabric snapshots: the closing row of a deleted record reuses an id, so it is never inserted")
+    if "or snapshotted_data.dbt_is_deleted = 'True'" not in sql:
+        found.append("fabric snapshots: a deleted record that returns would have two open versions")
+    return found
+
+
 def check_file(job: tuple[str, Path]) -> tuple[str, str, list[str]]:
     target, path = job
     return target, path.name, problems(target, path.read_text(encoding="utf-8"))
@@ -117,6 +149,9 @@ def main() -> None:
                 if error:
                     print(f"{target}: compile failed\n{error}")
                     failed = True
+                elif target == "fabric" and (faults := fabric_faults(out)):
+                    print("\n".join(faults))
+                    failed = True
                 jobs += [(target, path) for path in sorted((out / "compiled").rglob("*.sql"))]
         with ProcessPoolExecutor(min(3, os.cpu_count() or 1)) as pool:
             for target, name, found in pool.map(check_file, jobs, chunksize=8):
@@ -126,8 +161,8 @@ def main() -> None:
                     print(f"{target} {name}: {line}")
     for target, count in counts.items():
         print(f"{target}: parsed {count} compiled files")
-    # 18 models + 49 data tests is the least that must be there.
-    if failed or min(counts.values()) < 67:
+    # 18 models, 2 snapshots and 51 data tests is the least that must be there.
+    if failed or min(counts.values()) < 71:
         sys.exit(1)
 
 
